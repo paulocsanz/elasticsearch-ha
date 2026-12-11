@@ -73,12 +73,10 @@ pub fn render(config: &EdgeConfig) -> String {
     let mut cfg = format!(
         "global\n\
          \x20   maxconn {max_conn}\n\
-         \x20   log stdout format raw local0\n\
          \x20   user haproxy\n\
          \x20   group haproxy\n\
          \n\
          defaults\n\
-         \x20   log global\n\
          \x20   mode tcp\n\
          \x20   option tcpka\n\
          \x20   option redispatch\n\
@@ -106,7 +104,6 @@ pub fn render(config: &EdgeConfig) -> String {
          \x20   stats enable\n\
          \x20   stats uri /stats\n\
          \x20   stats refresh 10s\n\
-         \x20   no log\n\
          \n\
          listen elasticsearch_http\n\
          \x20   bind :::{HTTP_PORT} v4v6\n\
@@ -138,6 +135,26 @@ pub fn write(config: &EdgeConfig) -> Result<()> {
         .with_context(|| format!("failed to write {CONFIG_FILE}"))
 }
 
+/// HAProxy's own verdict on the file, before it is started quiet: what is
+/// wrong with a configuration is only ever said on stderr.
+pub fn check() -> Result<()> {
+    let output = std::process::Command::new("haproxy")
+        .args(["-c", "-f", CONFIG_FILE])
+        .output()
+        .context("failed to run haproxy")?;
+    if !output.status.success() {
+        bail!(
+            "HAProxy refuses its configuration: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// HAProxy says a server went down or came back on stderr, where a platform
+/// reads every line as an error: the caller points its stderr at stdout. It
+/// is given no log target of its own, which would say each change twice.
+/// (`-q` is not the way: it closes stdout as well.)
 pub fn command() -> (String, Vec<String>) {
     (
         "haproxy".to_string(),

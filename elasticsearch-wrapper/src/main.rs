@@ -91,9 +91,14 @@ async fn main() -> Result<()> {
 fn run_edge() -> Result<()> {
     let config = edge::EdgeConfig::from_env()?;
     edge::write(&config)?;
+    edge::check()?;
     info!(nodes = ?config.nodes, "starting HAProxy in front of the cluster");
     let (program, args) = edge::command();
-    Err(std::process::Command::new(program).args(args).exec().into())
+    Err(std::process::Command::new(program)
+        .args(args)
+        .stderr(std::io::stdout())
+        .exec()
+        .into())
 }
 
 async fn run(args: &[String], root: bool) -> Result<()> {

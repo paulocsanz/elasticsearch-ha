@@ -252,6 +252,16 @@ docker kill "$(c 2)" >/dev/null
 sleep 4
 is "the edge still answers" "$(through_edge /many/_count)" "200"
 is "every document is still there" "$(count 1 many)" "300"
+# A check of a host that is gone ends at its timeout, twice, before the
+# server counts as down.
+for _ in $(seq 1 30); do
+	grep -q "node2 is DOWN" <<<"$(docker logs "$PREFIX-edge" 2>/dev/null)" && break
+	sleep 1
+done
+grep -q "node2 is DOWN" <<<"$(docker logs "$PREFIX-edge" 2>/dev/null)" &&
+	pass "the edge's log says the node is down" || fail "the edge's log says the node is down"
+is "and says it once" "$(docker logs "$PREFIX-edge" 2>/dev/null | grep -c "node2 is DOWN")" "1"
+is "with nothing on stderr, where a platform reads errors" "$(docker logs "$PREFIX-edge" 2>&1 >/dev/null | wc -l | tr -d ' ')" "0"
 docker start "$(c 2)" >/dev/null
 check "it is healthy again" wait_healthy 2
 check "three nodes, green" wait_cluster 1 3 green
