@@ -1,0 +1,263 @@
+{
+  "services": {
+    "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a01": {
+      "icon": "https://devicons.railway.app/i/elasticsearch.svg",
+      "name": "Elasticsearch-1",
+      "deploy": {
+        "requiredMountPath": "/usr/share/elasticsearch/data",
+        "restartPolicyType": "ALWAYS"
+      },
+      "source": {
+        "image": "ghcr.io/paulocsanz/elasticsearch-ha:9.6"
+      },
+      "variables": {
+        "ELASTIC_PASSWORD": {
+          "defaultValue": "${{ secret(32, \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\") }}",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_HEAP": {
+          "defaultValue": "1g",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_HOST": {
+          "defaultValue": "${{RAILWAY_PRIVATE_DOMAIN}}",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_PORT": {
+          "defaultValue": "9200",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_USER": {
+          "defaultValue": "elastic",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_URL": {
+          "defaultValue": "http://${{ELASTICSEARCH_USER}}:${{ELASTIC_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:9200",
+          "preserveExisting": true
+        },
+        "RAILWAY_DEPLOYMENT_DRAINING_SECONDS": {
+          "defaultValue": "60",
+          "preserveExisting": true
+        },
+        "ELASTICSEARCH_CLUSTER_ENABLED": {
+          "defaultValue": "true"
+        },
+        "ELASTICSEARCH_SEED_HOSTS": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-2.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-3.RAILWAY_PRIVATE_DOMAIN}}"
+        }
+      },
+      "volumeMounts": {
+        "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a01": {
+          "mountPath": "/usr/share/elasticsearch/data"
+        }
+      },
+      "clusterRole": "root",
+      "haActiveVariable": "ELASTICSEARCH_CLUSTER_ENABLED",
+      "revertsToTemplateCode": "6xF-X4",
+      "clusterWiring": {
+        "dataNodesVariable": "ELASTICSEARCH_NODES",
+        "dataNodesEntryFormat": "{host}",
+        "dataNodesAreQuorumVoters": true,
+        "peerHostsVariable": "ELASTICSEARCH_SEED_HOSTS",
+        "peerHostsEntryFormat": "{host}",
+        "dataNodeHealthCheck": {
+          "path": "/health",
+          "port": 8080
+        },
+        "dataNodeRoleCheck": {
+          "path": "/role",
+          "port": 8080
+        },
+        "edgeHealthCheck": {
+          "path": "/stats",
+          "port": 8404
+        }
+      },
+      "haConversionConfig": {
+        "description": "This will convert your Elasticsearch node to a cluster: three or more nodes that each hold data and can be elected master, with HAProxy in front.",
+        "replica": {
+          "label": "Elasticsearch Nodes",
+          "nodeLabel": "Elasticsearch",
+          "description": "Added to the existing node. An odd total keeps a majority through one loss",
+          "options": [
+            2,
+            4
+          ],
+          "defaultValue": 2
+        },
+        "internal": null,
+        "edge": {
+          "label": "Reverse Proxies",
+          "nodeLabel": "HAProxy",
+          "description": "HAProxy instances spreading requests over the healthy nodes",
+          "options": [
+            1,
+            2
+          ],
+          "defaultValue": 2
+        },
+        "supportedImageMajorVersions": [
+          9
+        ],
+        "pinToMinorVersion": true
+      }
+    },
+    "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a02": {
+      "icon": "https://devicons.railway.app/i/elasticsearch.svg",
+      "name": "Elasticsearch-2",
+      "deploy": {
+        "requiredMountPath": "/usr/share/elasticsearch/data",
+        "restartPolicyType": "ALWAYS"
+      },
+      "source": {
+        "image": "ghcr.io/paulocsanz/elasticsearch-ha:9.6"
+      },
+      "variables": {
+        "ELASTIC_PASSWORD": {
+          "defaultValue": "${{Elasticsearch-1.ELASTIC_PASSWORD}}"
+        },
+        "ELASTICSEARCH_HEAP": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_HEAP}}"
+        },
+        "ELASTICSEARCH_PORT": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_PORT}}"
+        },
+        "ELASTICSEARCH_USER": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_USER}}"
+        },
+        "RAILWAY_DEPLOYMENT_DRAINING_SECONDS": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_DEPLOYMENT_DRAINING_SECONDS}}"
+        },
+        "ELASTICSEARCH_CLUSTER_ENABLED": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_CLUSTER_ENABLED}}"
+        },
+        "ELASTICSEARCH_SEED_HOSTS": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-2.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-3.RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_CA_HOST": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_HOST": {
+          "defaultValue": "${{RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_URL": {
+          "defaultValue": "http://${{Elasticsearch-1.ELASTICSEARCH_USER}}:${{Elasticsearch-1.ELASTIC_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:9200"
+        }
+      },
+      "volumeMounts": {
+        "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a02": {
+          "mountPath": "/usr/share/elasticsearch/data"
+        }
+      },
+      "clusterRole": "replica",
+      "parentServiceId": "Elasticsearch-1"
+    },
+    "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a03": {
+      "icon": "https://devicons.railway.app/i/elasticsearch.svg",
+      "name": "Elasticsearch-3",
+      "deploy": {
+        "requiredMountPath": "/usr/share/elasticsearch/data",
+        "restartPolicyType": "ALWAYS"
+      },
+      "source": {
+        "image": "ghcr.io/paulocsanz/elasticsearch-ha:9.6"
+      },
+      "variables": {
+        "ELASTIC_PASSWORD": {
+          "defaultValue": "${{Elasticsearch-1.ELASTIC_PASSWORD}}"
+        },
+        "ELASTICSEARCH_HEAP": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_HEAP}}"
+        },
+        "ELASTICSEARCH_PORT": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_PORT}}"
+        },
+        "ELASTICSEARCH_USER": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_USER}}"
+        },
+        "RAILWAY_DEPLOYMENT_DRAINING_SECONDS": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_DEPLOYMENT_DRAINING_SECONDS}}"
+        },
+        "ELASTICSEARCH_CLUSTER_ENABLED": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_CLUSTER_ENABLED}}"
+        },
+        "ELASTICSEARCH_SEED_HOSTS": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-2.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-3.RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_CA_HOST": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_HOST": {
+          "defaultValue": "${{RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_URL": {
+          "defaultValue": "http://${{Elasticsearch-1.ELASTICSEARCH_USER}}:${{Elasticsearch-1.ELASTIC_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:9200"
+        }
+      },
+      "volumeMounts": {
+        "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7a03": {
+          "mountPath": "/usr/share/elasticsearch/data"
+        }
+      },
+      "clusterRole": "replica",
+      "parentServiceId": "Elasticsearch-1"
+    },
+    "4e1a57c5-3c7b-4a0e-9a53-6b2f0e5d7c01": {
+      "icon": "https://cms.railway.com/media/haproxy-icon.svg",
+      "name": "Elasticsearch HA",
+      "deploy": {
+        "numReplicas": 2,
+        "restartPolicyType": "ALWAYS"
+      },
+      "source": {
+        "image": "ghcr.io/paulocsanz/elasticsearch-ha:9.6"
+      },
+      "variables": {
+        "ELASTICSEARCH_MODE": {
+          "defaultValue": "edge"
+        },
+        "ELASTICSEARCH_NODES": {
+          "defaultValue": "${{Elasticsearch-1.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-2.RAILWAY_PRIVATE_DOMAIN}},${{Elasticsearch-3.RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "HEALTH_CHECK_PORT": {
+          "defaultValue": "8080"
+        },
+        "HAPROXY_MAX_CONN": {
+          "defaultValue": "10000"
+        },
+        "HAPROXY_TIMEOUT_CONNECT": {
+          "defaultValue": "10s"
+        },
+        "HAPROXY_TIMEOUT_CLIENT": {
+          "defaultValue": "30m"
+        },
+        "HAPROXY_TIMEOUT_SERVER": {
+          "defaultValue": "30m"
+        },
+        "HAPROXY_TIMEOUT_CHECK": {
+          "defaultValue": "3s"
+        },
+        "HAPROXY_CHECK_INTERVAL": {
+          "defaultValue": "3s"
+        },
+        "ELASTIC_PASSWORD": {
+          "defaultValue": "${{Elasticsearch-1.ELASTIC_PASSWORD}}"
+        },
+        "ELASTICSEARCH_USER": {
+          "defaultValue": "${{Elasticsearch-1.ELASTICSEARCH_USER}}"
+        },
+        "ELASTICSEARCH_HOST": {
+          "defaultValue": "${{RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_PORT": {
+          "defaultValue": "9200"
+        },
+        "ELASTICSEARCH_URL": {
+          "defaultValue": "http://${{Elasticsearch-1.ELASTICSEARCH_USER}}:${{Elasticsearch-1.ELASTIC_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:9200"
+        }
+      },
+      "clusterRole": "edge",
+      "parentServiceId": "Elasticsearch-1"
+    }
+  }
+}

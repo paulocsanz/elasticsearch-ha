@@ -58,9 +58,10 @@ The wrapper waits for the security index because of what the server does without
 restart the index looks absent, and the server checks `elastic` against the bootstrap password, which is the
 variable's value: asked then, it lets the variable's value in whatever is stored, and refuses it a second later.
 
-On a first start there is no such index, and the wrapper stores the password all the same. The server would
-create the index on its own a few seconds in and answer `elastic` with a 503 while it does; stored first, the
-index is there and loaded before `/health` says 200.
+On a first start there is no such index. The server creates it on its own a few seconds in and answers `elastic`
+with a 503 while it does, so the wrapper does not wait for that: finding no index, it stores the password, which
+creates it. When the server got there first, the variable's value already gets in, as the bootstrap password, and
+nothing is stored. Either way the index is there and loaded before `/health` says 200.
 
 So changing the password is changing the variable and redeploying. A password set through the API or Kibana lasts
 until the next start.

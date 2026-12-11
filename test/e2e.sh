@@ -153,12 +153,14 @@ is "the server runs as the image's user" \
 is "the volume and what the filesystem left in it belong to that user" \
 	"$(docker exec "$A" bash -c 'stat -c %u /usr/share/elasticsearch/data /usr/share/elasticsearch/data/lost+found | sort -u')" "1000"
 # The server creates its security index on its own a few seconds into a
-# first boot and refuses `elastic` meanwhile; the wrapper has it created and
-# loaded before /health says 200.
+# first boot and refuses `elastic` meanwhile; /health says 200 only once the
+# index is there and loaded. Whichever of the two created it: the wrapper by
+# storing the password, or the server first, in which case the variable's
+# value already gets in as the bootstrap password and nothing is replaced.
 is "the security index is loaded by the time /health says 200" \
 	"$(es "$A" "$PASSWORD" GET "/_cluster/health/.security*?expand_wildcards=open,hidden&filter_path=active_primary_shards" | json "d['active_primary_shards']")" "1"
-grep -q "ELASTIC_PASSWORD stored as the password of elastic" <<<"$(docker logs "$A" 2>&1)" &&
-	pass "the log says the password was stored" || fail "the log says the password was stored"
+is "a first boot never says a password was replaced" \
+	"$(docker logs "$A" 2>&1 | grep -c "was replaced by it")" "0"
 NODE=$(es "$A" "$PASSWORD" GET "/_nodes/_local/jvm,settings?filter_path=nodes.*.jvm.mem.heap_max_in_bytes,nodes.*.settings.discovery.type,nodes.*.settings.cluster.routing.allocation.disk.threshold_enabled")
 is "the heap is the one asked for" "$(json "[n['jvm']['mem']['heap_max_in_bytes']//2**20 for n in d['nodes'].values()][0]" <<<"$NODE")" "512"
 is "the node is a single node" "$(json "[n['settings']['discovery']['type'] for n in d['nodes'].values()][0]" <<<"$NODE")" "single-node"

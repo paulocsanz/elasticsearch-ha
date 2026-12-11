@@ -19,6 +19,8 @@ PASSWORD="e2e-password"
 FAILURES=0
 # Small on purpose: the test host is shared, and four nodes run at once.
 HEAP="${HEAP:-512m}"
+# The seed list every node is given, itself included, as the template writes it.
+ALL="es-1,es-2,es-3"
 
 if [ -z "${IMAGE:-}" ]; then
 	IMAGE="elasticsearch-wrapper-e2e:local"
@@ -157,7 +159,7 @@ docker stop -t 60 "$(c 1)" >/dev/null
 docker rm "$(c 1)" >/dev/null
 
 echo "== the same node, as the first node of a cluster"
-first 1 es-2,es-3
+first 1 "$ALL"
 check "/health answers 200 while it is still the only node" wait_healthy 1
 check "/role answers 200: it holds everything" wait_role 1 200
 is "the password still gets in" "$(http_status 1 http://127.0.0.1:9200/ -u "elastic:$PASSWORD")" "200"
@@ -176,8 +178,8 @@ grep -q "single-node" <<<"$(es 1 GET "/_nodes/_local/settings?filter_path=nodes.
 	fail "the node is no longer a single-node one" || pass "the node is no longer a single-node one"
 
 echo "== two more nodes join, on empty volumes"
-member 2 es-1,es-3
-member 3 es-1,es-2
+member 2 "$ALL"
+member 3 "$ALL"
 check "node 2 is healthy" wait_healthy 2
 check "node 3 is healthy" wait_healthy 3
 check "three nodes, green" wait_cluster 1 3 green
@@ -208,7 +210,7 @@ check "/role is 200 again once that index is gone" wait_role 1 200
 
 echo "== a node whose certificate comes from another CA"
 platform_volume "$(c rogue)"
-first rogue es-1,es-2,es-3
+first rogue "$ALL"
 refused=""
 for _ in $(seq 1 120); do
 	refused=$(docker logs "$(c 1)" 2>&1 | grep -iE "certificate|handshake" | grep -ciE "unknown|trust|bad_certificate|PKIX")
@@ -274,7 +276,7 @@ check "/role is 200 on it once its copies are back" wait_role 1 200 120
 is "the document written while it was away is on it" "$(es 1 GET "/books/_doc/2?preference=_local" | json "d['_source']['title']")" "Quincas Borba"
 
 echo "== a fourth node joins, then is removed with its volume"
-member 4 es-1,es-2,es-3
+member 4 "$ALL,es-4"
 check "node 4 is healthy" wait_healthy 4
 check "four nodes, green" wait_cluster 1 4 green
 docker rm -f "$(c 4)" >/dev/null
@@ -316,9 +318,9 @@ docker stop -t 60 "$(c 1)" >/dev/null
 docker rm "$(c 1)" >/dev/null
 platform_volume "$(c 2)"
 platform_volume "$(c 3)"
-first 1 es-2,es-3
-member 2 es-1,es-3
-member 3 es-1,es-2
+first 1 "$ALL"
+member 2 "$ALL"
+member 3 "$ALL"
 check "node 1 is healthy" wait_healthy 1
 check "node 2 is healthy" wait_healthy 2
 check "node 3 is healthy" wait_healthy 3
