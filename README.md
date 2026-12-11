@@ -1,0 +1,76 @@
+# elasticsearch-ha
+
+Elastic's `docker.elastic.co/elasticsearch/elasticsearch` image, unmodified, with a small Rust wrapper in front of
+it, following the contract the `clickhouse-ha`, `mongo-ha`, `redis-ha` and `mysql-ha` images share. For now it runs
+a single node; the cluster modes come next.
+
+Nothing above Elastic's free Basic tier is turned on, and the wrapper never touches licence keys.
+
+## What the wrapper changes
+
+| | Upstream image | This image |
+|---|---|---|
+| No password given | Starts, and `elastic` has no password until one is set with a tool inside the container | Refuses to start |
+| Password after the first start | `ELASTIC_PASSWORD` is a bootstrap password: ignored once a password is stored through the API | `ELASTIC_PASSWORD` is the password of `elastic` at every start; a different stored one is replaced |
+| Heap | Half of the memory the container may use, every page touched at start: 1.98 GiB held by an empty node under a 3 GB limit, about 16 GB under a 32 GB one | 1 GB unless `ELASTICSEARCH_HEAP` says otherwise: 1.45 GiB held by an empty node |
+| TLS and certificates | Generated into the container on first start, HTTPS with a CA nobody outside has, gone with the container | Plain HTTP on 9200; TLS is left to the platform in front |
+| Volume owned by root | The server stops with a fatal error while booting | The data directory is handed to the server's user (1000) |
+| Log | One JSON object per line with the level under `log.level`; JVM warnings as plain text on stderr | One JSON object per line with `level` and `message`, whatever the source |
+| Health | none | `GET :8080/health` and `GET :8080/role` |
+| Server stops on its own | Container exits with the server's code | Container always exits with a failure |
+
+The server is started through upstream's own entrypoint, as upstream's user, under `tini`. A setting given as an
+environment variable (`cluster.name=mine`) or on the command line (`-E cluster.name=mine`) reaches it as it would
+upstream, except the six the wrapper decides:
+
+| Setting | Value | Why |
+|---|---|---|
+| `discovery.type` | `single-node` | One node that elects itself |
+| `xpack.security.enabled` | `true` | The health probe and the password depend on it |
+| `xpack.security.autoconfiguration.enabled`, `xpack.security.enrollment.enabled` | `false` | No certificates or enrolment tokens generated into the container |
+| `xpack.security.http.ssl.enabled`, `xpack.security.transport.ssl.enabled` | `false` | Plain HTTP on 9200 for the platform's proxy |
+
+A different value for one of them is replaced, with a warning in the log.
+
+Running another program (`docker run <image> bash`, `elasticsearch-keystore list`) bypasses the wrapper and runs as
+upstream's user.
+
+## Variables
+
+| Variable | Default | |
+|---|---|---|
+| `ELASTIC_PASSWORD` | required | At least 6 characters. Or `ELASTIC_PASSWORD_FILE` |
+| `ELASTICSEARCH_HEAP` | `1g` | A JVM size (`512m`, `4g`), or `auto` for upstream's own sizing. A `-Xmx` in `ES_JAVA_OPTS` wins over it |
+| `ES_JAVA_OPTS` | none | Upstream's; kept next to the heap |
+| `ELASTICSEARCH_SHUTDOWN_TIMEOUT` | `60` | Seconds the server gets after SIGTERM before it is killed |
+| `HEALTH_PORT` | `8080` | |
+
+## Password
+
+The wrapper adds a user of its own (`railway-wrapper`) to the file realm before the server starts, with a password
+made for that start and kept in memory. The file realm lives in the container, not on the volume. With it the
+wrapper asks for the cluster's health and, once the node answers, checks that `ELASTIC_PASSWORD` gets in as
+`elastic`; when it does not, it stores it. `/health` is 503 until then.
+
+So changing the password is changing the variable and redeploying. A password set through the API or Kibana lasts
+until the next start.
+
+## Health
+
+`/health` is 200 once the node answers for its cluster and the password is in effect, with the cluster's colour in
+the body (`{"status":"ok","cluster":"yellow"}`). It does not wait for green or yellow: a platform stops a
+deployment whose health check does not pass in time, and recovering the shards of a large volume takes as long as
+the volume is large.
+
+`/role` is 200 `{"role":"primary"}` when healthy.
+
+## Tests
+
+```bash
+cargo test -p elasticsearch-wrapper
+test/e2e.sh                      # builds the image, then runs every scenario
+IMAGE=<tag> test/e2e.sh          # against an image that is already built
+```
+
+The e2e starts one node at a time with a 512 MB heap and turns the disk watermark check off for its own
+containers (a node above its high watermark assigns no shard, and a test host's disk is often nearly full).
