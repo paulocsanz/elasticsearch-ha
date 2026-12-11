@@ -34,13 +34,23 @@ USER root
 # the day one of them stops doing so rather than at a customer's first boot.
 RUN curl --version >/dev/null && /bin/tini --version
 
+# In a cluster the nodes' certificates are made with openssl (tls.rs), and
+# the edge mode (ELASTICSEARCH_MODE=edge) runs HAProxy from this same image,
+# so a cluster is one image to version. Neither ships upstream.
+RUN microdnf install -y openssl haproxy \
+    && microdnf clean all \
+    && openssl version \
+    && haproxy -v \
+    && id haproxy
+
 COPY --from=rust-binaries --chmod=755 /elasticsearch-wrapper /usr/local/bin/elasticsearch-wrapper
 
 VOLUME ["/usr/share/elasticsearch/data"]
 
 # 9200 = HTTP API, 9300 = node-to-node transport
-# 8080 = wrapper health server (/health, /role)
-EXPOSE 9200 9300 8080
+# 8080 = wrapper health server (/health, /role, /tls/sign)
+# 8404 = HAProxy stats (edge mode)
+EXPOSE 9200 9300 8080 8404
 
 HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --retries=3 \
     CMD curl -fsS -o /dev/null http://127.0.0.1:8080/health || exit 1

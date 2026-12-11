@@ -33,6 +33,17 @@ pub enum SecurityIndex {
     Loaded,
 }
 
+/// One copy of one shard, as `_cat/shards` lists it.
+#[derive(Debug, Deserialize, PartialEq, Clone)]
+pub struct ShardCopy {
+    pub index: String,
+    pub shard: String,
+    /// `STARTED`, `INITIALIZING`, `RELOCATING` or `UNASSIGNED`.
+    pub state: String,
+    /// The name of the node holding it; none while it is unassigned.
+    pub node: Option<String>,
+}
+
 impl Client {
     pub fn new(user: &str, password: &str) -> Self {
         Self::at(&format!("http://127.0.0.1:{HTTP_PORT}"), user, password)
@@ -73,6 +84,27 @@ impl Client {
             bail!("cluster health answered {status}");
         }
         serde_json::from_str(&body).context("unexpected cluster health answer")
+    }
+
+    /// Every copy of every shard of the cluster.
+    pub async fn shards(&self) -> Result<Vec<ShardCopy>> {
+        let url = format!(
+            "{}/_cat/shards?format=json&h=index,shard,state,node&master_timeout=2s",
+            self.base
+        );
+        let response = self
+            .http
+            .get(url)
+            .basic_auth(&self.user, Some(&self.password))
+            .send()
+            .await
+            .context("the server did not answer")?;
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!("the shard list answered {status}");
+        }
+        serde_json::from_str(&body).context("unexpected shard list")
     }
 
     /// Where the server is with what it stores about users. `None` when it

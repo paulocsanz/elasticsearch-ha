@@ -2,9 +2,14 @@
 //!
 //! - `GET /health`: 200 once the node answers for its cluster and
 //!   `ELASTIC_PASSWORD` is in effect, 503 before.
-//! - `GET /role`: 200 `{"role":"primary"}` when healthy. A single node has no
-//!   other role; the route exists because the platform asks every database
-//!   for it.
+//! - `GET /role`: on a single node, 200 `{"role":"primary"}` when healthy: it
+//!   has no other role, and the platform asks every database for it. In a
+//!   cluster every node takes reads and writes and none is a primary; the
+//!   route answers what the platform uses it for, which node a way back to a
+//!   single node would keep. 200 on the first node while it holds a copy of
+//!   every shard (cluster.rs), 503 on it otherwise and on every other node.
+//! - `POST /tls/sign`: on the first node of a cluster, signs another node's
+//!   certificate (tls.rs). 404 everywhere else.
 //!
 //! Healthy does not mean green. A node that answers has recovered its
 //! cluster state and knows a master; an index whose shards are still
@@ -15,19 +20,38 @@
 //! platform kill a database for having data.
 
 use crate::client::Client;
+use crate::cluster;
+use crate::tls::{SignError, SignRequest, Signer, SIGN_PATH};
 use anyhow::{Context, Result};
 use axum::{
+    body::Bytes,
     extract::State,
-    http::StatusCode,
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
-use tracing::{error, info};
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+use tracing::{error, info, warn};
+
+/// What the node is to a cluster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Membership {
+    /// One node on its own.
+    Alone,
+    /// The node a cluster grew from, by the name the cluster knows it by.
+    First { node_name: String },
+    /// Any other node of a cluster.
+    Member,
+}
+
+/// How long an answer about what the first node holds is reused. The shard
+/// list of a large cluster is not small, and several probes ask at once.
+const HOLDS_FOR: Duration = Duration::from_secs(5);
 
 pub struct AppState {
     /// Pid of the wrapper's child; 0 until it is spawned.
@@ -36,6 +60,10 @@ pub struct AppState {
     client: Client,
     /// True once `ELASTIC_PASSWORD` gets in (security.rs).
     password_applied: Arc<AtomicBool>,
+    membership: Membership,
+    signer: Option<Arc<Signer>>,
+    /// The last answer of `holds_everything`, and when it was got.
+    holds: Mutex<Option<(Instant, std::result::Result<(), String>)>>,
 }
 
 impl AppState {
@@ -44,7 +72,41 @@ impl AppState {
             child_pid: AtomicI32::new(0),
             client,
             password_applied,
+            membership: Membership::Alone,
+            signer: None,
+            holds: Mutex::new(None),
         }
+    }
+
+    pub fn in_cluster(mut self, membership: Membership, signer: Option<Arc<Signer>>) -> Self {
+        self.membership = membership;
+        self.signer = signer;
+        self
+    }
+
+    /// Whether the node `name` holds a started copy of every shard; the
+    /// error says what it lacks.
+    async fn holds_everything(&self, name: &str) -> std::result::Result<(), String> {
+        let mut last = self.holds.lock().await;
+        if let Some((at, answer)) = last.as_ref() {
+            if at.elapsed() < HOLDS_FOR {
+                return answer.clone();
+            }
+        }
+        let client = self.client.clone();
+        let shards = tokio::spawn(async move { client.shards().await }).await;
+        let answer = match shards {
+            Ok(Ok(shards)) => match cluster::holds_everything(&shards, name) {
+                (true, _) => Ok(()),
+                (false, missing) => Err(format!(
+                    "no started copy on this node of: {}",
+                    missing.join(", ")
+                )),
+            },
+            _ => Err("the shard list could not be read".to_string()),
+        };
+        *last = Some((Instant::now(), answer.clone()));
+        answer
     }
 
     /// The cluster's colour when the node is ready for clients.
@@ -84,17 +146,53 @@ async fn health(State(state): State<Arc<AppState>>) -> Response {
 }
 
 async fn role(State(state): State<Arc<AppState>>) -> Response {
-    match state.ready().await {
-        Ok(_) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "role": "primary" })),
-        )
-            .into_response(),
-        Err(reason) => (
+    let not = |role: &str, reason: &str| {
+        (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "role": "unknown", "reason": reason })),
+            Json(serde_json::json!({ "role": role, "reason": reason })),
         )
-            .into_response(),
+            .into_response()
+    };
+    if let Err(reason) = state.ready().await {
+        return not("unknown", reason);
+    }
+    let primary = (
+        StatusCode::OK,
+        Json(serde_json::json!({ "role": "primary" })),
+    )
+        .into_response();
+    match &state.membership {
+        Membership::Alone => primary,
+        Membership::Member => not("replica", "not the first node of the cluster"),
+        Membership::First { node_name } => match state.holds_everything(node_name).await {
+            Ok(()) => primary,
+            Err(reason) => not("replica", &reason),
+        },
+    }
+}
+
+/// Sign another node's certificate. Only the first node of a cluster has a
+/// signer; on every other server the route does not exist.
+async fn sign(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(signer) = state.signer.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let shown = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if !signer.authorized(shown) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(request) = serde_json::from_slice::<SignRequest>(&body) else {
+        return (StatusCode::BAD_REQUEST, "not a signing request").into_response();
+    };
+    // `openssl` is a process: off the async threads.
+    match tokio::task::spawn_blocking(move || signer.sign(&request)).await {
+        Ok(Ok(signed)) => Json(signed).into_response(),
+        Ok(Err(SignError::Refused(why))) => (StatusCode::BAD_REQUEST, why).into_response(),
+        Ok(Err(SignError::Failed(e))) => {
+            warn!(error = %format!("{e:#}"), "could not sign a node's certificate");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -102,6 +200,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/role", get(role))
+        .route(SIGN_PATH, post(sign))
         .with_state(state)
 }
 

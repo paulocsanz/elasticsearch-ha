@@ -32,7 +32,9 @@ fn hand_over_tree(path: &Path, uid: u32, gid: u32) -> Result<()> {
 }
 
 /// Returns how many entries (the directory itself included) changed owner.
-pub fn hand_over(data_dir: &Path, uid: u32, gid: u32) -> Result<usize> {
+/// The entry named `keep` stays whose it is: the wrapper's own directory,
+/// with the key of the cluster's CA in it.
+pub fn hand_over(data_dir: &Path, uid: u32, gid: u32, keep: &str) -> Result<usize> {
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("cannot create {}", data_dir.display()))?;
     let mut changed = 0;
@@ -45,6 +47,9 @@ pub fn hand_over(data_dir: &Path, uid: u32, gid: u32) -> Result<usize> {
         .with_context(|| format!("cannot list {}", data_dir.display()))?
     {
         let path = entry?.path();
+        if path.file_name().is_some_and(|name| name == keep) {
+            continue;
+        }
         if !owned_by(&path, uid) {
             hand_over_tree(&path, uid, gid)?;
             changed += 1;
@@ -68,7 +73,10 @@ mod tests {
         let me = std::fs::metadata(dir.path()).unwrap();
         // Whoever runs the tests owns the files: nothing to change, and no
         // privilege needed to find that out.
-        assert_eq!(hand_over(dir.path(), me.uid(), me.gid()).unwrap(), 0);
+        assert_eq!(
+            hand_over(dir.path(), me.uid(), me.gid(), "railway-wrapper").unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -76,7 +84,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
         let me = std::fs::metadata(dir.path()).unwrap();
-        assert_eq!(hand_over(&data, me.uid(), me.gid()).unwrap(), 0);
+        assert_eq!(
+            hand_over(&data, me.uid(), me.gid(), "railway-wrapper").unwrap(),
+            0
+        );
         assert!(data.is_dir());
     }
 }

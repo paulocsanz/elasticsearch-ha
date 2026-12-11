@@ -67,6 +67,9 @@ jobs:
           sudo sysctl -w vm.max_map_count=1048576
           IMAGE="${{ steps.tag.outputs.arch_tag }}" test/e2e.sh
 
+      - name: End-to-end test, cluster
+        run: IMAGE="${{ steps.tag.outputs.arch_tag }}" test/e2e-ha.sh
+
       - name: Push
         run: docker push "${{ steps.tag.outputs.arch_tag }}"
 
