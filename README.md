@@ -4,7 +4,9 @@ Elastic's `docker.elastic.co/elasticsearch/elasticsearch` image, unmodified, wit
 it, following the contract the `clickhouse-ha`, `mongo-ha`, `redis-ha` and `mysql-ha` images share. For now it runs
 a single node; the cluster modes come next.
 
-Nothing above Elastic's free Basic tier is turned on, and the wrapper never touches licence keys.
+The Elasticsearch in the image is Elastic's own distribution, under the Elastic License 2.0 it ships with; this
+repository adds only the wrapper. Nothing above Elastic's free Basic tier is turned on, and the wrapper never
+touches licence keys.
 
 ## What the wrapper changes
 
@@ -74,3 +76,8 @@ IMAGE=<tag> test/e2e.sh          # against an image that is already built
 
 The e2e starts one node at a time with a 512 MB heap and turns the disk watermark check off for its own
 containers (a node above its high watermark assigns no shard, and a test host's disk is often nearly full).
+
+## Template
+
+`template/elasticsearch.json` is the Railway template record: one service on this image with a volume at
+`/usr/share/elasticsearch/data`. No public networking is declared; a public domain on port 9200 gives HTTPS.

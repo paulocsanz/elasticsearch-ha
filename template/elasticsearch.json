@@ -1,0 +1,58 @@
+{
+  "services": {
+    "9fbe5fb0-f81c-4d5a-b5f2-a100a2635d61": {
+      "icon": "https://devicons.railway.app/i/elasticsearch.svg",
+      "name": "Elasticsearch",
+      "build": {},
+      "deploy": {
+        "requiredMountPath": "/usr/share/elasticsearch/data"
+      },
+      "source": {
+        "image": "ghcr.io/paulocsanz/elasticsearch-ha:9.6"
+      },
+      "variables": {
+        "ELASTIC_PASSWORD": {
+          "isOptional": false,
+          "description": "Password of the elastic user. Applied on every boot, so changing it takes a redeploy.",
+          "defaultValue": "${{ secret(32, \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\") }}"
+        },
+        "ELASTICSEARCH_HEAP": {
+          "isOptional": false,
+          "description": "JVM heap (512m, 4g). The node holds this much memory from the start, plus about half a gigabyte.",
+          "defaultValue": "1g"
+        },
+        "ELASTICSEARCH_HOST": {
+          "isOptional": false,
+          "description": "Railway private domain name.",
+          "defaultValue": "${{RAILWAY_PRIVATE_DOMAIN}}"
+        },
+        "ELASTICSEARCH_PORT": {
+          "isOptional": false,
+          "description": "HTTP API port.",
+          "defaultValue": "9200"
+        },
+        "ELASTICSEARCH_USER": {
+          "isOptional": false,
+          "description": "The built-in superuser.",
+          "defaultValue": "elastic"
+        },
+        "ELASTICSEARCH_URL": {
+          "isOptional": false,
+          "description": "Private URL of the HTTP API.",
+          "defaultValue": "http://${{ELASTICSEARCH_USER}}:${{ELASTIC_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:9200"
+        },
+        "RAILWAY_DEPLOYMENT_DRAINING_SECONDS": {
+          "isOptional": false,
+          "description": "Time the node gets to stop cleanly on a redeploy.",
+          "defaultValue": "60"
+        }
+      },
+      "networking": {},
+      "volumeMounts": {
+        "9fbe5fb0-f81c-4d5a-b5f2-a100a2635d61": {
+          "mountPath": "/usr/share/elasticsearch/data"
+        }
+      }
+    }
+  }
+}
