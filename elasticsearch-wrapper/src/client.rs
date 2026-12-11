@@ -21,6 +21,18 @@ pub struct ClusterHealth {
     pub number_of_nodes: u32,
 }
 
+/// The index the server keeps users, roles and stored passwords in.
+#[derive(Debug, PartialEq)]
+pub enum SecurityIndex {
+    /// The cluster state is not recovered, or the index has no primary yet.
+    NotLoaded,
+    /// The state is recovered and there is no such index: nothing was ever
+    /// stored. The server creates it on its own a few seconds into a first
+    /// boot, and `elastic` is refused with a 503 while it does.
+    Absent,
+    Loaded,
+}
+
 impl Client {
     pub fn new(user: &str, password: &str) -> Self {
         Self::at(&format!("http://127.0.0.1:{HTTP_PORT}"), user, password)
@@ -61,6 +73,48 @@ impl Client {
             bail!("cluster health answered {status}");
         }
         serde_json::from_str(&body).context("unexpected cluster health answer")
+    }
+
+    /// Where the server is with what it stores about users. `None` when it
+    /// could not say.
+    ///
+    /// For a moment after a restart the cluster state is not recovered, the
+    /// security index looks absent, and `elastic` is checked against the
+    /// bootstrap password instead of the stored one: an answer about a
+    /// password is worth nothing before `Loaded`.
+    pub async fn security_index(&self) -> Option<SecurityIndex> {
+        // A state that is not recovered and an index whose primary is not
+        // started are both "red"; no index at all is "green" with no shard.
+        let url = format!(
+            "{}/_cluster/health/.security*?expand_wildcards=open,hidden&master_timeout=1s\
+             &filter_path=status,active_primary_shards",
+            self.base
+        );
+        let response = self
+            .http
+            .get(url)
+            .basic_auth(&self.user, Some(&self.password))
+            .send()
+            .await
+            .ok()?;
+        let status = response.status();
+        let body = response.text().await.ok()?;
+        if !status.is_success() {
+            return None;
+        }
+        #[derive(Deserialize)]
+        struct Health {
+            status: String,
+            active_primary_shards: u32,
+        }
+        let health: Health = serde_json::from_str(&body).ok()?;
+        Some(
+            match (health.status.as_str(), health.active_primary_shards) {
+                ("red", _) => SecurityIndex::NotLoaded,
+                (_, 0) => SecurityIndex::Absent,
+                _ => SecurityIndex::Loaded,
+            },
+        )
     }
 
     /// Whether `user` gets in with `password`: `Some(true)` or `Some(false)`

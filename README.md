@@ -51,8 +51,16 @@ upstream's user.
 
 The wrapper adds a user of its own (`railway-wrapper`) to the file realm before the server starts, with a password
 made for that start and kept in memory. The file realm lives in the container, not on the volume. With it the
-wrapper asks for the cluster's health and, once the node answers, checks that `ELASTIC_PASSWORD` gets in as
-`elastic`; when it does not, it stores it. `/health` is 503 until then.
+wrapper asks for the cluster's health and, once the node answers and has loaded its security index, checks that
+`ELASTIC_PASSWORD` gets in as `elastic`; when it does not, it stores it. `/health` is 503 until then.
+
+The wrapper waits for the security index because of what the server does without it. For about a second after a
+restart the index looks absent, and the server checks `elastic` against the bootstrap password, which is the
+variable's value: asked then, it lets the variable's value in whatever is stored, and refuses it a second later.
+
+On a first start there is no such index, and the wrapper stores the password all the same. The server would
+create the index on its own a few seconds in and answer `elastic` with a 503 while it does; stored first, the
+index is there and loaded before `/health` says 200.
 
 So changing the password is changing the variable and redeploying. A password set through the API or Kibana lasts
 until the next start.
@@ -62,7 +70,8 @@ until the next start.
 `/health` is 200 once the node answers for its cluster and the password is in effect, with the cluster's colour in
 the body (`{"status":"ok","cluster":"yellow"}`). It does not wait for green or yellow: a platform stops a
 deployment whose health check does not pass in time, and recovering the shards of a large volume takes as long as
-the volume is large.
+the volume is large. A read of an index whose shard has not started yet is a 503 from the server; a client that
+needs its indices waits for the colour to leave `red`.
 
 `/role` is 200 `{"role":"primary"}` when healthy.
 

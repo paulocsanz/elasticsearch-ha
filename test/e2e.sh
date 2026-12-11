@@ -81,6 +81,17 @@ wait_healthy() { # wait_healthy <container> [seconds]
 	return 1
 }
 
+# /health says the node answers and the password is in effect. The shards of
+# an index that was already there start a moment later, and a read before
+# that is a 503: wait for the colour /health reports to leave red.
+wait_assigned() { # wait_assigned <container>
+	for _ in $(seq 1 60); do
+		docker exec "$1" curl -s http://127.0.0.1:8080/health | grep -Eq '"cluster":"(green|yellow)"' && return 0
+		sleep 1
+	done
+	return 1
+}
+
 es() { # es <container> <password> <method> <path> [json body]
 	local container=$1 password=$2 method=$3 path=$4
 	if [ $# -ge 5 ]; then
@@ -137,6 +148,13 @@ is "the server runs as the image's user" \
 	"$(docker exec "$A" bash -c 'ps -o uid= -p "$(pgrep -f org.elasticsearch.server/org.elasticsearch.bootstrap.Elasticsearch | head -1)" | tr -d " "')" "1000"
 is "the volume and what the filesystem left in it belong to that user" \
 	"$(docker exec "$A" bash -c 'stat -c %u /usr/share/elasticsearch/data /usr/share/elasticsearch/data/lost+found | sort -u')" "1000"
+# The server creates its security index on its own a few seconds into a
+# first boot and refuses `elastic` meanwhile; the wrapper has it created and
+# loaded before /health says 200.
+is "the security index is loaded by the time /health says 200" \
+	"$(es "$A" "$PASSWORD" GET "/_cluster/health/.security*?expand_wildcards=open,hidden&filter_path=active_primary_shards" | json "d['active_primary_shards']")" "1"
+grep -q "ELASTIC_PASSWORD stored as the password of elastic" <<<"$(docker logs "$A" 2>&1)" &&
+	pass "the log says the password was stored" || fail "the log says the password was stored"
 NODE=$(es "$A" "$PASSWORD" GET "/_nodes/_local/jvm,settings?filter_path=nodes.*.jvm.mem.heap_max_in_bytes,nodes.*.settings.discovery.type,nodes.*.settings.cluster.routing.allocation.disk.threshold_enabled")
 is "the heap is the one asked for" "$(json "[n['jvm']['mem']['heap_max_in_bytes']//2**20 for n in d['nodes'].values()][0]" <<<"$NODE")" "512"
 is "the node is a single node" "$(json "[n['settings']['discovery']['type'] for n in d['nodes'].values()][0]" <<<"$NODE")" "single-node"
@@ -200,6 +218,7 @@ start "$B" "$VOLUME" -e "ELASTIC_PASSWORD=$ROTATED"
 check "/health answers 200" wait_healthy "$B"
 is "the new password works" "$(http_status "$B" http://127.0.0.1:9200/ -u "elastic:$ROTATED")" "200"
 is "the old password is refused" "$(http_status "$B" http://127.0.0.1:9200/ -u "elastic:$PASSWORD")" "401"
+check "the shards come back" wait_assigned "$B"
 is "the document survives" "$(es "$B" "$ROTATED" GET /books/_doc/1 | json "d['_source']['title']")" "Dom Casmurro"
 
 echo "== the server dies on its own"
@@ -219,6 +238,7 @@ docker run -d --label "$LABEL" --name "$C" -v "$VOLUME:/usr/share/elasticsearch/
 	-e "ELASTIC_PASSWORD=$ROTATED" -e cluster.routing.allocation.disk.threshold_enabled=false \
 	-e ES_JAVA_OPTS=-Dwrapper.e2e=1 "$IMAGE" -E cluster.name=from-the-command-line >/dev/null
 check "/health answers 200 after a kill -9" wait_healthy "$C"
+check "the shards come back after the kill" wait_assigned "$C"
 is "the document survives the kill" "$(es "$C" "$ROTATED" GET /books/_doc/1 | json "d['_source']['year']")" "1899"
 JVM=$(es "$C" "$ROTATED" GET "/_nodes/_local/jvm?filter_path=nodes.*.jvm.mem.heap_max_in_bytes,nodes.*.jvm.input_arguments")
 is "the default heap is 1 GB" "$(json "[n['jvm']['mem']['heap_max_in_bytes']//2**20 for n in d['nodes'].values()][0]" <<<"$JVM")" "1024"

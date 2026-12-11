@@ -16,8 +16,22 @@
 //! wrapper checks that the variable's value gets in, and when it does not,
 //! stores it through the API. `/health` is 503 until then: a service that
 //! reads the variable must not be sent to a server that refuses it.
+//!
+//! **Not before the server has loaded its users.** For about a second after
+//! a restart the security index looks absent to the server, and it checks
+//! `elastic` against the bootstrap password, which is the variable's value.
+//! Asked then, the server says the variable's value gets in whatever is
+//! stored, and a second later refuses it. So the wrapper asks about the
+//! password only once the security index is loaded.
+//!
+//! **A first boot stores the password too.** With nothing stored the
+//! bootstrap password would do, but the server creates the security index
+//! on its own a few seconds into a first boot, and refuses `elastic` with a
+//! 503 while it does. The wrapper stores the variable's value right away,
+//! which creates the index, and reports healthy once it is loaded: after
+//! that nothing about the index changes under a client.
 
-use crate::client::Client;
+use crate::client::{Client, SecurityIndex};
 use crate::config::{HOME, SERVER_GID, SERVER_UID};
 use anyhow::{bail, Context, Result};
 use std::io::Read;
@@ -100,14 +114,24 @@ impl PasswordStep {
 
     /// One attempt. `Ok(true)` once the variable's value gets in.
     pub async fn step(&self) -> Result<bool> {
+        match self.client.security_index().await {
+            Some(SecurityIndex::Loaded) => {}
+            Some(SecurityIndex::Absent) => {
+                self.client
+                    .set_password(ELASTIC_USER, &self.password)
+                    .await?;
+                info!("first start on this volume: ELASTIC_PASSWORD stored as the password of elastic");
+                return Ok(false);
+            }
+            Some(SecurityIndex::NotLoaded) | None => return Ok(false),
+        }
         match self
             .client
             .authenticates(ELASTIC_USER, &self.password)
             .await
         {
             Some(true) => Ok(true),
-            // Not ready to say: the node is starting, or the security index
-            // has not recovered yet.
+            // Not ready to say after all.
             None => Ok(false),
             Some(false) => {
                 self.client
@@ -156,6 +180,20 @@ mod tests {
 
     /// A stand-in server: `elastic` is refused until a password is stored.
     async fn fake_server(stored: Arc<AtomicBool>, answers: bool) -> String {
+        fake_server_with_index(
+            stored,
+            answers,
+            r#"{"status":"green","active_primary_shards":1}"#,
+        )
+        .await
+    }
+
+    /// The same, with what it reports about its security index.
+    async fn fake_server_with_index(
+        stored: Arc<AtomicBool>,
+        answers: bool,
+        index: &'static str,
+    ) -> String {
         use axum::{
             extract::State,
             http::StatusCode,
@@ -180,6 +218,10 @@ mod tests {
             StatusCode::OK
         }
         let router = Router::new()
+            .route(
+                "/_cluster/health/{index}",
+                get(move || async move { index }),
+            )
             .route("/_security/_authenticate", get(authenticate))
             .route("/_security/user/elastic/_password", post(store))
             .with_state((stored, answers));
@@ -216,6 +258,47 @@ mod tests {
         );
         assert!(!step.step().await.unwrap());
         assert!(!stored.load(Ordering::Relaxed));
+    }
+
+    /// Right after a restart the server lets the variable's value in on the
+    /// bootstrap password, whatever is stored. That answer is not asked for.
+    #[tokio::test]
+    async fn an_answer_before_the_security_index_is_loaded_is_not_trusted() {
+        let stored = Arc::new(AtomicBool::new(true));
+        let base = fake_server_with_index(
+            stored,
+            true,
+            r#"{"status":"red","active_primary_shards":0}"#,
+        )
+        .await;
+        let applied = Arc::new(AtomicBool::new(false));
+        let step = PasswordStep::new(
+            Client::at(&base, WRAPPER_USER, "x"),
+            "from-the-variable",
+            applied,
+        );
+        assert!(!step.step().await.unwrap());
+    }
+
+    /// With no security index the bootstrap password would get in, and the
+    /// variable's value is stored all the same.
+    #[tokio::test]
+    async fn a_first_boot_stores_the_password() {
+        let stored = Arc::new(AtomicBool::new(false));
+        let base = fake_server_with_index(
+            stored.clone(),
+            true,
+            r#"{"status":"green","active_primary_shards":0}"#,
+        )
+        .await;
+        let applied = Arc::new(AtomicBool::new(false));
+        let step = PasswordStep::new(
+            Client::at(&base, WRAPPER_USER, "x"),
+            "from-the-variable",
+            applied,
+        );
+        assert!(!step.step().await.unwrap());
+        assert!(stored.load(Ordering::Relaxed));
     }
 
     #[test]
