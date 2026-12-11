@@ -52,7 +52,8 @@
         "9fbe5fb0-f81c-4d5a-b5f2-a100a2635d61": {
           "mountPath": "/usr/share/elasticsearch/data"
         }
-      }
+      },
+      "haTemplateCode": "_vYn_y"
     }
   }
 }

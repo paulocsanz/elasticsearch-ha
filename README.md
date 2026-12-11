@@ -147,3 +147,7 @@ to four nodes at once.
 
 `template/elasticsearch.json` is the Railway template record: one service on this image with a volume at
 `/usr/share/elasticsearch/data`. No public networking is declared; a public domain on port 9200 gives HTTPS.
+
+`template/elasticsearch-ha.json`, written by `template/build-ha.py`, is the overlay applied on top of that
+service: it becomes `Elasticsearch-1`, the first node, `Elasticsearch-2` and `Elasticsearch-3` join it, and
+`Elasticsearch HA` is the proxy clients connect to. The single-node record names the overlay in `haTemplateCode`.
