@@ -113,6 +113,10 @@ echo "== no password"
 output=$(docker run --rm --label "$LABEL" "$IMAGE" 2>&1) && status=0 || status=$?
 [ "$status" -ne 0 ] && pass "the container refuses to start" || fail "the container refuses to start"
 grep -q "ELASTIC_PASSWORD must be set" <<<"$output" && pass "the log says why" || fail "the log says why"
+# A platform that runs its own init leaves tini as PID 2 (Railway does).
+output=$(docker run --rm --init --label "$LABEL" "$IMAGE" 2>&1) || true
+grep -qi "tini" <<<"$output" && fail "under another init, tini has nothing to complain about" ||
+	pass "under another init, tini has nothing to complain about"
 output=$(docker run --rm --label "$LABEL" -e ELASTIC_PASSWORD=abc "$IMAGE" 2>&1) && status=0 || status=$?
 [ "$status" -ne 0 ] && grep -q "at least 6 characters" <<<"$output" &&
 	pass "a password the server would refuse is refused at start" ||

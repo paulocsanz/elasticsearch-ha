@@ -48,5 +48,9 @@ HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --retries=3 \
 # With no arguments, or with server flags (`-E key=value`), the wrapper
 # starts the server through the image's entrypoint. Anything else (`bash`,
 # `elasticsearch-keystore list`) is handed to that entrypoint unchanged.
-ENTRYPOINT ["/bin/tini", "--", "elasticsearch-wrapper"]
+#
+# `-s`: where the platform runs an init of its own, tini is not PID 1. It
+# then has to register as a subreaper to reap what the server leaves behind,
+# and without the flag it says so in three lines on stderr at every start.
+ENTRYPOINT ["/bin/tini", "-s", "--", "elasticsearch-wrapper"]
 CMD []
